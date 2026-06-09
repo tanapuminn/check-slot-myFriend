@@ -34,16 +34,19 @@
 
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">ชื่อของคุณ</label>
-                <select v-model="inputName"
+                <select v-model="inputName" @change="onNameChange"
                     class="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white">
                     <option value="" disabled>-- เลือกชื่อ --</option>
                     <option v-for="n in MEMBER_NAMES" :key="n" :value="n">{{ n }}</option>
                 </select>
+                <p v-if="inputName && savedDates.length > 0" class="text-xs text-gray-500 mt-1">
+                    มีวันว่างที่ลงไว้แล้ว {{ savedDates.length }} วัน (🔵 = ลงไว้แล้ว, กดเพื่อเอาออก)
+                </p>
             </div>
 
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">เลือกวันที่คุณว่าง</label>
-                <p class="text-xs text-gray-400 mb-2">*คลิกวันในปฏิทิน เลื่อนเดือนได้ตามใจ</p>
+                <p class="text-xs text-gray-400 mb-2">*กดวันเพื่อเพิ่ม/ลบ เลื่อนเดือนได้ตามใจ</p>
 
                 <div class="border rounded-xl overflow-hidden bg-white">
                     <div class="flex items-center justify-between bg-indigo-50 px-3 py-2">
@@ -59,25 +62,31 @@
                             <button v-if="cell" @click="toggleDateSelection(cell.dateStr)" type="button"
                                 :disabled="cell.isPast"
                                 :class="[
-                                    'w-full aspect-square flex items-center justify-center text-xs rounded-full transition font-medium',
+                                    'w-full aspect-square flex items-center justify-center text-xs rounded-full transition font-medium relative',
                                     cell.isPast ? 'text-gray-300 cursor-not-allowed'
-                                        : selectedDates.includes(cell.dateStr) ? 'bg-blue-600 text-white shadow'
-                                        : 'hover:bg-blue-100 text-gray-700'
+                                        : selectedDates.includes(cell.dateStr)
+                                            ? savedDates.includes(cell.dateStr)
+                                                ? 'bg-blue-600 text-white shadow'
+                                                : 'bg-green-500 text-white shadow'
+                                            : savedDates.includes(cell.dateStr)
+                                                ? 'bg-red-100 text-red-500 line-through'
+                                                : 'hover:bg-gray-100 text-gray-700'
                                 ]">{{ cell.day }}</button>
                             <div v-else class="w-full aspect-square"></div>
                         </div>
                     </div>
                 </div>
 
-                <p v-if="selectedDates.length > 0" class="text-xs text-blue-600 font-semibold mt-1.5">
-                    เลือกแล้ว {{ selectedDates.length }} วัน
-                    <button @click="selectedDates = []" type="button" class="ml-2 text-red-400 hover:text-red-600">ล้างทั้งหมด x</button>
-                </p>
+                <div v-if="inputName" class="flex gap-3 mt-1.5 text-xs flex-wrap">
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-blue-600 inline-block"></span> ว่างอยู่แล้ว</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-green-500 inline-block"></span> เพิ่มใหม่</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-red-100 border border-red-300 inline-block"></span> จะลบออก</span>
+                </div>
             </div>
 
-            <button @click="submitAvailability" :disabled="saving"
+            <button @click="submitAvailability" :disabled="saving || !inputName"
                 class="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white p-2.5 rounded-xl font-bold transition shadow-sm text-sm">
-                {{ saving ? '⏳ กำลังบันทึก...' : '💾 บันทึกวันว่างของฉัน' }}
+                {{ saving ? '⏳ กำลังบันทึก...' : '💾 บันทึกการเปลี่ยนแปลง' }}
             </button>
 
             <div class="pt-1 text-xs text-gray-500 border-t">
@@ -194,6 +203,7 @@
         setup() {
             const inputName = ref('');
             const selectedDates = ref([]);
+            const savedDates = ref([]); // วันที่บันทึกไว้แล้วใน DB
             const minPeopleFilter = ref(1);
             const db = ref([]);
             const selectedDay = ref(null);
@@ -274,6 +284,14 @@
 
             onMounted(loadData);
 
+            // เมื่อเลือกชื่อ โหลดวันที่บันทึกไว้มาแสดงในปฏิทิน
+            const onNameChange = () => {
+                const existing = db.value.find(u => u.name === inputName.value);
+                const dates = existing ? [...existing.dates] : [];
+                savedDates.value = dates;
+                selectedDates.value = [...dates];
+            };
+
             const toggleDateSelection = (dateStr) => {
                 if (selectedDates.value.includes(dateStr))
                     selectedDates.value = selectedDates.value.filter(d => d !== dateStr);
@@ -288,19 +306,16 @@
 
                 saving.value = true;
                 try {
-                    // merge กับวันที่มีอยู่แล้วของคนนี้
-                    const existing = db.value.find(u => u.name === name);
-                    const mergedDates = [...new Set([...(existing ? existing.dates : []), ...selectedDates.value])];
-
                     await sbFetch('availability?on_conflict=name', {
                         method: 'POST',
                         prefer: 'resolution=merge-duplicates',
-                        body: JSON.stringify({ name, dates: mergedDates, updated_at: new Date().toISOString() })
+                        body: JSON.stringify({ name, dates: selectedDates.value, updated_at: new Date().toISOString() })
                     });
                     await loadData();
-                    alert('บันทึกคิววันว่างของคุณ (' + name + ') เรียบร้อยแล้ว! รวม ' + mergedDates.length + ' วัน');
+                    alert('บันทึกเรียบร้อยแล้ว! (' + name + ') มีวันว่าง ' + selectedDates.value.length + ' วัน');
                     inputName.value = '';
                     selectedDates.value = [];
+                    savedDates.value = [];
                 } catch (e) {
                     alert('บันทึกไม่สำเร็จ: ' + e.message);
                 } finally {
@@ -321,8 +336,8 @@
             };
 
             return {
-                inputName, selectedDates, minPeopleFilter, selectedDay, dayNames, MEMBER_NAMES,
-                loading, saving, loadError,
+                inputName, selectedDates, savedDates, minPeopleFilter, selectedDay, dayNames, MEMBER_NAMES,
+                loading, saving, loadError, onNameChange,
                 inputCalendarTitle, inputCalendarCells, prevInputMonth, nextInputMonth,
                 viewCalendarTitle, viewCalendarCells, prevViewMonth, nextViewMonth,
                 totalUsersCount, allUsersNames, maxFilterOptions,
