@@ -34,8 +34,11 @@
 
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">ชื่อของคุณ</label>
-                <input type="text" v-model="inputName" placeholder="เช่น นนท์, มิว"
-                    class="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm">
+                <select v-model="inputName"
+                    class="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white">
+                    <option value="" disabled>-- เลือกชื่อ --</option>
+                    <option v-for="n in MEMBER_NAMES" :key="n" :value="n">{{ n }}</option>
+                </select>
             </div>
 
             <div>
@@ -185,6 +188,8 @@
         return text ? JSON.parse(text) : null;
     }
 
+    const MEMBER_NAMES = ['บาส','แบงค์','โฟ','เจมส์','น็อต','กัส','ต้า','ปอร์เช่','ฟ้า','แดช','โอ'];
+
     createApp({
         setup() {
             const inputName = ref('');
@@ -283,13 +288,17 @@
 
                 saving.value = true;
                 try {
-                    await sbFetch('availability', {
+                    // merge กับวันที่มีอยู่แล้วของคนนี้
+                    const existing = db.value.find(u => u.name === name);
+                    const mergedDates = [...new Set([...(existing ? existing.dates : []), ...selectedDates.value])];
+
+                    await sbFetch('availability?on_conflict=name', {
                         method: 'POST',
                         prefer: 'resolution=merge-duplicates',
-                        body: JSON.stringify({ name, dates: selectedDates.value, updated_at: new Date().toISOString() })
+                        body: JSON.stringify({ name, dates: mergedDates, updated_at: new Date().toISOString() })
                     });
                     await loadData();
-                    alert('บันทึกคิววันว่างของคุณ (' + name + ') เรียบร้อยแล้ว!');
+                    alert('บันทึกคิววันว่างของคุณ (' + name + ') เรียบร้อยแล้ว! รวม ' + mergedDates.length + ' วัน');
                     inputName.value = '';
                     selectedDates.value = [];
                 } catch (e) {
@@ -312,7 +321,7 @@
             };
 
             return {
-                inputName, selectedDates, minPeopleFilter, selectedDay, dayNames,
+                inputName, selectedDates, minPeopleFilter, selectedDay, dayNames, MEMBER_NAMES,
                 loading, saving, loadError,
                 inputCalendarTitle, inputCalendarCells, prevInputMonth, nextInputMonth,
                 viewCalendarTitle, viewCalendarCells, prevViewMonth, nextViewMonth,
