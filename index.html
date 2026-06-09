@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📅 Group Trip Planner - นัดวันเที่ยวกัน!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        .day-cell { min-height: 64px; }
+        @media (max-width: 640px) { .day-cell { min-height: 48px; } }
+    </style>
+</head>
+<body class="bg-gray-50 text-gray-800 min-h-screen">
+
+<div id="app" class="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
+
+    <div class="text-center py-6 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-2xl shadow-lg">
+        <h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">🏝️ ทริปนี้วันไหนดี?</h1>
+        <p class="mt-2 text-blue-100">จะว่างกันเมื่อไร! มาลงคิววันว่าง</p>
+    </div>
+
+    <!-- Loading / Error banner -->
+    <div v-if="loadError" class="bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-3">
+        ⚠️ โหลดข้อมูลไม่ได้: {{ loadError }}
+    </div>
+    <div v-if="loading" class="text-center text-sm text-gray-400 py-2">⏳ กำลังโหลดข้อมูล...</div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        <!-- Left: Input Panel -->
+        <div class="lg:col-span-1 bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <h2 class="text-lg font-bold text-gray-900">✍️ ลงชื่อและวันว่าง</h2>
+
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">ชื่อของคุณ</label>
+                <input type="text" v-model="inputName" placeholder="เช่น นนท์, มิว"
+                    class="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm">
+            </div>
+
+            <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">เลือกวันที่คุณว่าง</label>
+                <p class="text-xs text-gray-400 mb-2">*คลิกวันในปฏิทิน เลื่อนเดือนได้ตามใจ</p>
+
+                <div class="border rounded-xl overflow-hidden bg-white">
+                    <div class="flex items-center justify-between bg-indigo-50 px-3 py-2">
+                        <button @click="prevInputMonth" type="button" class="p-1 rounded-lg hover:bg-indigo-100 text-indigo-600 font-bold text-lg leading-none">&#8249;</button>
+                        <span class="text-sm font-bold text-indigo-800">{{ inputCalendarTitle }}</span>
+                        <button @click="nextInputMonth" type="button" class="p-1 rounded-lg hover:bg-indigo-100 text-indigo-600 font-bold text-lg leading-none">&#8250;</button>
+                    </div>
+                    <div class="grid grid-cols-7 text-center border-b">
+                        <div v-for="d in dayNames" :key="d" class="py-1 text-xs font-semibold text-gray-400">{{ d }}</div>
+                    </div>
+                    <div class="grid grid-cols-7 text-center p-1 gap-y-0.5">
+                        <div v-for="(cell, i) in inputCalendarCells" :key="i">
+                            <button v-if="cell" @click="toggleDateSelection(cell.dateStr)" type="button"
+                                :disabled="cell.isPast"
+                                :class="[
+                                    'w-full aspect-square flex items-center justify-center text-xs rounded-full transition font-medium',
+                                    cell.isPast ? 'text-gray-300 cursor-not-allowed'
+                                        : selectedDates.includes(cell.dateStr) ? 'bg-blue-600 text-white shadow'
+                                        : 'hover:bg-blue-100 text-gray-700'
+                                ]">{{ cell.day }}</button>
+                            <div v-else class="w-full aspect-square"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <p v-if="selectedDates.length > 0" class="text-xs text-blue-600 font-semibold mt-1.5">
+                    เลือกแล้ว {{ selectedDates.length }} วัน
+                    <button @click="selectedDates = []" type="button" class="ml-2 text-red-400 hover:text-red-600">ล้างทั้งหมด x</button>
+                </p>
+            </div>
+
+            <button @click="submitAvailability" :disabled="saving"
+                class="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white p-2.5 rounded-xl font-bold transition shadow-sm text-sm">
+                {{ saving ? '⏳ กำลังบันทึก...' : '💾 บันทึกวันว่างของฉัน' }}
+            </button>
+
+            <div class="pt-1 text-xs text-gray-500 border-t">
+                <strong>ลงคิวแล้ว ({{ totalUsersCount }} คน):</strong>
+                <span class="italic">{{ allUsersNames.join(', ') || 'ยังไม่มีใครลงคิว' }}</span>
+            </div>
+        </div>
+
+        <!-- Right: Calendar View with availability -->
+        <div class="lg:col-span-2 bg-white p-5 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h2 class="text-lg font-bold text-gray-900">📅 ปฏิทินวันว่างของทุกคน</h2>
+                <div class="flex items-center gap-2 bg-gray-50 p-1.5 rounded-lg border">
+                    <span class="text-xs font-medium text-gray-600">ว่างอย่างน้อย:</span>
+                    <select v-model="minPeopleFilter" class="bg-white border text-xs rounded p-1 font-bold">
+                        <option :value="0">ทุกวัน</option>
+                        <option v-for="n in maxFilterOptions" :key="n" :value="n">{{ n }} คนขึ้นไป</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between bg-indigo-50 px-4 py-2 rounded-xl">
+                <button @click="prevViewMonth" type="button" class="p-1 rounded-lg hover:bg-indigo-100 text-indigo-600 font-bold text-xl leading-none">&#8249;</button>
+                <span class="text-base font-bold text-indigo-800">{{ viewCalendarTitle }}</span>
+                <button @click="nextViewMonth" type="button" class="p-1 rounded-lg hover:bg-indigo-100 text-indigo-600 font-bold text-xl leading-none">&#8250;</button>
+            </div>
+
+            <div class="grid grid-cols-7 text-center">
+                <div v-for="d in dayNames" :key="d" class="py-1 text-xs font-semibold text-gray-400">{{ d }}</div>
+            </div>
+
+            <div class="grid grid-cols-7 gap-1">
+                <div v-for="(cell, i) in viewCalendarCells" :key="i">
+                    <div v-if="cell"
+                        @click="cell.match && cell.match.count > 0 && selectDay(cell)"
+                        :class="[
+                            'day-cell rounded-lg p-1 text-xs border transition',
+                            cell.match && cell.match.count >= minPeopleFilter && cell.match.count > 0
+                                ? selectedDay && selectedDay.dateStr === cell.dateStr
+                                    ? 'border-blue-500 bg-blue-50 cursor-pointer ring-2 ring-blue-400'
+                                    : 'border-green-200 bg-green-50 hover:bg-green-100 cursor-pointer'
+                                : 'border-gray-100 bg-gray-50',
+                            cell.isToday ? 'ring-2 ring-indigo-400' : ''
+                        ]"
+                    >
+                        <div class="flex items-center justify-between mb-0.5">
+                            <span :class="['font-bold', cell.isToday ? 'text-indigo-600' : 'text-gray-700']">{{ cell.day }}</span>
+                            <span v-if="cell.match && cell.match.count >= minPeopleFilter && cell.match.count > 0"
+                                :class="[
+                                    'text-[10px] font-bold px-1 rounded-full',
+                                    cell.match.count === totalUsersCount && totalUsersCount > 0
+                                        ? 'bg-green-500 text-white'
+                                        : 'bg-blue-500 text-white'
+                                ]">{{ cell.match.count }}</span>
+                        </div>
+                        <div v-if="cell.match && cell.match.count >= minPeopleFilter && cell.match.count > 0"
+                            class="flex flex-col gap-px overflow-hidden">
+                            <span v-for="name in cell.match.friends.slice(0, 2)" :key="name"
+                                class="truncate text-[10px] leading-tight text-green-800 font-medium bg-green-100 rounded px-0.5">
+                                {{ name }}
+                            </span>
+                            <span v-if="cell.match.friends.length > 2"
+                                class="text-[10px] text-gray-400 leading-tight">+{{ cell.match.friends.length - 2 }} คน</span>
+                        </div>
+                    </div>
+                    <div v-else class="day-cell"></div>
+                </div>
+            </div>
+
+            <div v-if="selectedDay" class="mt-2 p-4 bg-blue-50 border border-blue-200 rounded-xl">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="font-bold text-blue-900">{{ formatDateLong(selectedDay.dateStr) }}</span>
+                    <button @click="selectedDay = null" class="text-gray-400 hover:text-gray-600 text-lg leading-none">x</button>
+                </div>
+                <p class="text-xs text-blue-700 mb-2">ว่าง {{ selectedDay.match.count }} / {{ totalUsersCount }} คน:</p>
+                <div class="flex flex-wrap gap-1.5">
+                    <span v-for="name in selectedDay.match.friends" :key="name"
+                        class="px-2.5 py-1 bg-white border border-blue-200 rounded-full text-xs font-semibold text-blue-800 shadow-sm">
+                        {{ name }}
+                    </span>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+
+<script>
+    const { createApp, ref, computed, onMounted } = Vue;
+
+    const SUPABASE_URL = 'https://nhpuixogfdiclgcmobtl.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5ocHVpeG9nZmRpY2xnY21vYnRsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODEwMDgzMzYsImV4cCI6MjA5NjU4NDMzNn0.PK0vF6o0wb_XugLzkQMOh3RUwucr-DC7xdqTp9jpdvM';
+
+    async function sbFetch(path, options = {}) {
+        const { prefer, headers: extraHeaders, ...rest } = options;
+        const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, {
+            ...rest,
+            headers: {
+                'apikey': SUPABASE_KEY,
+                'Authorization': 'Bearer ' + SUPABASE_KEY,
+                'Content-Type': 'application/json',
+                ...(prefer ? { 'Prefer': prefer } : {}),
+                ...extraHeaders
+            }
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const text = await res.text();
+        return text ? JSON.parse(text) : null;
+    }
+
+    createApp({
+        setup() {
+            const inputName = ref('');
+            const selectedDates = ref([]);
+            const minPeopleFilter = ref(1);
+            const db = ref([]);
+            const selectedDay = ref(null);
+            const loading = ref(false);
+            const saving = ref(false);
+            const loadError = ref('');
+            const dayNames = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const todayStr = today.toISOString().split('T')[0];
+
+            const THAI_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+
+            // filter options 1..totalUsers (min 11)
+            const maxFilterOptions = computed(() => {
+                const max = Math.max(totalUsersCount.value, 11);
+                return Array.from({ length: max }, (_, i) => i + 1);
+            });
+
+            const inputYear = ref(today.getFullYear());
+            const inputMonth = ref(today.getMonth());
+            const inputCalendarTitle = computed(() => THAI_MONTHS[inputMonth.value] + ' ' + (inputYear.value + 543));
+            const inputCalendarCells = computed(() => buildCells(inputYear.value, inputMonth.value, true, null));
+            const prevInputMonth = () => { if (inputMonth.value === 0) { inputMonth.value = 11; inputYear.value--; } else inputMonth.value--; };
+            const nextInputMonth = () => { if (inputMonth.value === 11) { inputMonth.value = 0; inputYear.value++; } else inputMonth.value++; };
+
+            const viewYear = ref(today.getFullYear());
+            const viewMonth = ref(today.getMonth());
+            const viewCalendarTitle = computed(() => THAI_MONTHS[viewMonth.value] + ' ' + (viewYear.value + 543));
+            const prevViewMonth = () => { selectedDay.value = null; if (viewMonth.value === 0) { viewMonth.value = 11; viewYear.value--; } else viewMonth.value--; };
+            const nextViewMonth = () => { selectedDay.value = null; if (viewMonth.value === 11) { viewMonth.value = 0; viewYear.value++; } else viewMonth.value++; };
+
+            const dateMap = computed(() => {
+                const map = {};
+                db.value.forEach(user => {
+                    user.dates.forEach(date => {
+                        if (!map[date]) map[date] = [];
+                        if (!map[date].includes(user.name)) map[date].push(user.name);
+                    });
+                });
+                return map;
+            });
+
+            const viewCalendarCells = computed(() => buildCells(viewYear.value, viewMonth.value, false, dateMap.value));
+
+            function buildCells(year, month, checkPast, map) {
+                const firstDay = new Date(year, month, 1).getDay();
+                const daysInMonth = new Date(year, month + 1, 0).getDate();
+                const cells = [];
+                for (let i = 0; i < firstDay; i++) cells.push(null);
+                for (let d = 1; d <= daysInMonth; d++) {
+                    const date = new Date(year, month, d);
+                    const dateStr = date.toISOString().split('T')[0];
+                    const friends = map ? (map[dateStr] || []) : [];
+                    cells.push({
+                        day: d, dateStr,
+                        isPast: checkPast ? date < today : false,
+                        isToday: dateStr === todayStr,
+                        match: map ? { count: friends.length, friends } : null
+                    });
+                }
+                return cells;
+            }
+
+            async function loadData() {
+                loading.value = true;
+                loadError.value = '';
+                try {
+                    const rows = await sbFetch('availability?select=name,dates&order=name');
+                    db.value = rows.map(r => ({ name: r.name, dates: r.dates || [] }));
+                } catch (e) {
+                    loadError.value = e.message;
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            onMounted(loadData);
+
+            const toggleDateSelection = (dateStr) => {
+                if (selectedDates.value.includes(dateStr))
+                    selectedDates.value = selectedDates.value.filter(d => d !== dateStr);
+                else
+                    selectedDates.value.push(dateStr);
+            };
+
+            const submitAvailability = async () => {
+                const name = inputName.value.trim();
+                if (!name) return alert('กรุณาใส่ชื่อของคุณก่อนบันทึกนะ!');
+                if (selectedDates.value.length === 0) return alert('กรุณาเลือกวันว่างอย่างน้อย 1 วันจ้า');
+
+                saving.value = true;
+                try {
+                    await sbFetch('availability', {
+                        method: 'POST',
+                        prefer: 'resolution=merge-duplicates',
+                        body: JSON.stringify({ name, dates: selectedDates.value, updated_at: new Date().toISOString() })
+                    });
+                    await loadData();
+                    alert('บันทึกคิววันว่างของคุณ (' + name + ') เรียบร้อยแล้ว!');
+                    inputName.value = '';
+                    selectedDates.value = [];
+                } catch (e) {
+                    alert('บันทึกไม่สำเร็จ: ' + e.message);
+                } finally {
+                    saving.value = false;
+                }
+            };
+
+            const selectDay = (cell) => {
+                selectedDay.value = selectedDay.value && selectedDay.value.dateStr === cell.dateStr ? null : cell;
+            };
+
+            const totalUsersCount = computed(() => db.value.length);
+            const allUsersNames = computed(() => db.value.map(u => u.name));
+
+            const formatDateLong = (dateStr) => {
+                const d = new Date(dateStr);
+                return d.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            };
+
+            return {
+                inputName, selectedDates, minPeopleFilter, selectedDay, dayNames,
+                loading, saving, loadError,
+                inputCalendarTitle, inputCalendarCells, prevInputMonth, nextInputMonth,
+                viewCalendarTitle, viewCalendarCells, prevViewMonth, nextViewMonth,
+                totalUsersCount, allUsersNames, maxFilterOptions,
+                toggleDateSelection, submitAvailability, selectDay, formatDateLong
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
